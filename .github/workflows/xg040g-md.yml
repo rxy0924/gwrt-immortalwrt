@@ -1,0 +1,24 @@
+name: XG-040G-MD firmware
+run-name: xg040g-md-${{ github.run_number }}
+
+on:
+  push:
+    branches: [ master ]
+    paths:
+      - '.github/workflows/xg040g-md.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    uses: ./.github/workflows/gwrt-build.yml
+    with:
+      device: an758x
+      version: '261210-01'
+      models: 'nokia_xg-040g-md-ubi'
+      images: flashable
+      release: true
+    permissions:
+      contents: write
