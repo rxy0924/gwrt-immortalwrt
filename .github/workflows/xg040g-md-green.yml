@@ -1,0 +1,244 @@
+name: XG-040G-MD firmware (green base)
+run-name: xg040g-md-green-${{ github.run_number }}
+
+on:
+  push:
+    branches: [ master ]
+    paths:
+      - '.github/workflows/xg040g-md-green.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: xg040g-green
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          repository: rothdren-lion/gwrt-immortalwrt
+          ref: 035dd6099f36aa502a6659c5245bef1fa59805b6
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/share/swift /usr/lib/jvm /usr/local/share/powershell /opt/az \
+            /usr/local/.ghcup /usr/local/aws-sam-cli /opt/pipx /usr/share/miniconda \
+            /usr/local/lib/node_modules/npm/node_modules/npm-audit-report 2>/dev/null || true
+          sudo docker image prune -af >/dev/null 2>&1 || true
+          sudo rm -rf ~/.cache/pip ~/.npm /home/runner/.cache 2>/dev/null || true
+          sudo apt-get clean
+          sudo swapoff -a || true
+          sudo rm -f /swapfile
+          sudo fallocate -l 6G /swapfile
+          sudo chmod 600 /swapfile
+          sudo mkswap /swapfile
+          sudo swapon /swapfile
+          df -h /
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -y -o Acquire::Retries=5
+          sudo apt-get install -y -o Acquire::Retries=5 build-essential busybox clang llvm flex bison g++ gawk gcc-multilib g++-multilib gettext git libbpf-dev libclang-dev libncurses-dev libssl-dev pkg-config python3-setuptools python3-pyelftools rsync squashfs-tools unzip util-linux zlib1g-dev file wget swig xz-utils zstd cmake dwarves
+          LLVM_BIN="$(dirname "$(readlink -f "$(command -v clang)")")"
+          for t in llvm-strip llc opt llvm-dis; do
+            [ -x "$LLVM_BIN/$t" ] && sudo ln -sf "$LLVM_BIN/$t" "/usr/local/bin/$t"
+          done
+          command -v llvm-strip && llvm-strip --version | sed -n '1p'
+
+      - name: Cache downloads
+        uses: actions/cache@v4
+        with:
+          path: dl
+          key: gwrt-dl-${{ hashFiles('rules.mk', 'Config.in', 'include/**') }}
+          restore-keys: |
+            gwrt-dl-
+
+      - name: Cache toolchain
+        uses: actions/cache@v4
+        with:
+          path: staging_dir/toolchain-*
+          key: gwrt-tc-2404-${{ hashFiles('toolchain/**', 'tools/**', 'include/kernel*', 'rules.mk', 'Config.in') }}
+          restore-keys: |
+            gwrt-tc-2404-
+
+      - name: Fetch locked Honk source and resolve toolchains
+        id: honk_source
+        run: |
+          set -euo pipefail
+          rm -rf "$RUNNER_TEMP/honk-source"
+          git clone --depth 1 --branch v0.1.0-beta.6 \
+            https://github.com/daeuniverse/honk.git "$RUNNER_TEMP/honk-source"
+          source="$RUNNER_TEMP/honk-source"
+          stable="$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\([^"]*\)"/\1/p' "$source/rust-toolchain.toml")"
+          ebpf="$(sed -n 's/^channel[[:space:]]*=[[:space:]]*"\([^"]*\)"/\1/p' "$source/crates/honk-ebpf/rust-toolchain.toml")"
+          linker_version="$(sed -n 's/^BPF_LINKER_VERSION=//p' "$source/.github/ci/pins.env")"
+          linker_sha="$(sed -n 's/^BPF_LINKER_SHA256=//p' "$source/.github/ci/pins.env")"
+          test -n "$stable" -a -n "$ebpf" -a -n "$linker_version" -a -n "$linker_sha"
+          {
+            echo "stable=$stable"
+            echo "ebpf=$ebpf"
+            echo "linker_version=$linker_version"
+            echo "linker_sha=$linker_sha"
+            echo "source_commit=$(git -C "$source" rev-parse HEAD)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Install Rust stable target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.honk_source.outputs.stable }}
+          target: aarch64-unknown-linux-musl
+
+      - name: Install Rust nightly for Honk eBPF
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ steps.honk_source.outputs.ebpf }}
+          components: rust-src, llvm-tools
+
+      - name: Cache Rust dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: honk-cargo-${{ steps.honk_source.outputs.source_commit }}-aarch64
+          restore-keys: |
+            honk-cargo-
+
+      - name: Install pinned bpf-linker
+        run: |
+          set -euo pipefail
+          mkdir -p "${CARGO_HOME:-$HOME/.cargo}/bin"
+          archive="$RUNNER_TEMP/bpf-linker.tar.zst"
+          curl -fsSL --retry 3 -o "$archive" \
+            "https://github.com/aya-rs/bpf-linker/releases/download/v${{ steps.honk_source.outputs.linker_version }}/bpf-linker-x86_64-unknown-linux-musl.tar.zst"
+          echo "${{ steps.honk_source.outputs.linker_sha }}  $archive" | sha256sum -c -
+          zstd -dc "$archive" | tar -xf - -C "${CARGO_HOME:-$HOME/.cargo}/bin"
+          bpf-linker --version
+
+      - name: Install feeds
+        run: |
+          cp configs/an758x-feeds.conf feeds.conf
+          ./scripts/feeds update -a
+          test -f feeds/daeuniverse/honk/Makefile
+          rsync -a --delete --exclude=.git "$RUNNER_TEMP/honk-source/" feeds/daeuniverse/honk/src/
+          for feed in feeds/*; do
+            [ -d "$feed/.git" ] || continue
+            printf '%s %s\n' "$feed" "$(git -C "$feed" rev-parse HEAD)"
+          done > feeds-revisions.txt
+          sh scripts/gwrt-apply-feed-overlays.sh
+          ./scripts/feeds install -a
+          sh gwrt-theme-V3/scripts/integrate.sh --no-config
+          sed -i 's|^  DEPENDS:=+libpython3$|  DEPENDS:=+libpython3 +libffi|' \
+              feeds/packages/lang/python/python3/Makefile
+          sed -i '1i PKG_FORTIFY_SOURCE:=0' package/libs/mbedtls/Makefile
+          head -2 package/libs/mbedtls/Makefile
+
+      - name: Select kernel point release
+        run: |
+          printf 'LINUX_VERSION-6.18 = .62\nLINUX_KERNEL_HASH-6.18.62 = 490a7aedf1b355c565d3a6c05333ccccb5da82064eca46b590448a7099d7d651\n' > target/linux/generic/kernel-6.18
+          cat target/linux/generic/kernel-6.18
+
+      - name: Generate config
+        env:
+          GWRT_MODELS: nokia_xg-040g-md-ubi
+        run: |
+          VER="261210-02"
+          echo "VER=$VER" >> "$GITHUB_ENV"
+          OUT=.config VER="$VER" DEVICE=all WITH_OPENCLASH=0 WITH_SMB=1 sh gwrt-mk-an7581-config.sh
+          python3 scripts/gwrt-select-models.py .config "$GWRT_MODELS"
+          make defconfig
+          sh gwrt-check-target.sh .config "an758x"
+          python3 scripts/gwrt-validate-build-config.py .config "an758x" --models "$GWRT_MODELS"
+          sh scripts/gwrt-source-preflight.sh
+          grep -E '^CONFIG_TARGET_(BOARD|SUBTARGET|PROFILE)|^CONFIG_VERSION_NUMBER' .config
+
+      - name: Build firmware
+        id: build_firmware
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p logs
+          taskset -c 0-5 make -j6 \
+            REVISION="$(git rev-parse --short HEAD)" \
+            CONFIG_VERSION_DIST=GWRT \
+            CONFIG_VERSION_NUMBER="$VER" 2>&1 | tee logs/build.log \
+            || taskset -c 0-5 make -j1 V=s \
+            REVISION="$(git rev-parse --short HEAD)" \
+            CONFIG_VERSION_DIST=GWRT \
+            CONFIG_VERSION_NUMBER="$VER" 2>&1 | tee -a logs/build.log
+
+      - name: Verify packages and image hashes
+        env:
+          GWRT_MODELS: nokia_xg-040g-md-ubi
+        run: |
+          python3 scripts/gwrt-validate-build-config.py .config "an758x" --models "$GWRT_MODELS" --manifests bin/targets
+          python3 - <<'PY'
+          from pathlib import Path
+          import subprocess
+          sums = list(Path('bin/targets').rglob('sha256sums'))
+          assert sums, 'no image checksum file produced'
+          for path in sums:
+              subprocess.run(['sha256sum', '-c', path.name], cwd=path.parent, check=True)
+          PY
+
+      - name: Collect images
+        if: success()
+        run: |
+          mkdir -p out
+          python3 scripts/gwrt-collect-firmware.py \
+            --profiles bin/targets \
+            --mode "flashable" \
+            --output out
+
+      - name: Upload artifact
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gwrt-an758x-${{ env.VER }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gwrt-an758x-${{ env.VER }}-logs
+          path: logs/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Push logs to build-logs branch
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -x
+          mkdir -p /tmp/logpush && cp -r logs /tmp/logpush/ 2>/dev/null || true
+          cp .config /tmp/logpush/config.txt 2>/dev/null || true
+          cp feeds-revisions.txt /tmp/logpush/ 2>/dev/null || true
+          cd /tmp/logpush
+          git init -q . && git checkout -q -b build-logs
+          git config user.email "actions@github.com" && git config user.name "actions"
+          git add -A && git commit -qm "build logs ${VER} run ${{ github.run_id }}"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/rxy0924/gwrt-immortalwrt.git" build-logs
+
+      - name: Publish release
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "gwrt-an758x-${{ env.VER }}" out/* -R rxy0924/gwrt-immortalwrt \
+            --title "GWRT an758x ${{ env.VER }}" \
+            --notes "自动构建: an758x @ 035dd60 (green base)" \
+            || gh release upload "gwrt-an758x-${{ env.VER }}" out/* --clobber -R rxy0924/gwrt-immortalwrt
