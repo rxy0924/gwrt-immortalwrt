@@ -186,6 +186,21 @@ for p in \
 	add_pkg "$p"
 done
 
+echo "[an7581] ONT 固化修复（2.5G SerDes 自愈 + IPTV 断流治理 + 网络拓扑仪表盘）:"
+# 261222-01：实机定位 lan1/EN8811H 与 PON SerDes analog init 竞态（link up 零帧），
+# 以及 br-iptv 无运营商源地址导致 IGMP 周期掉组（10-20 分钟断流）。
+# 修复以 gwrt-an7581-fixes 包固化：开机幂等 ensure + lan1 看门狗自愈；
+# 拓扑图用官方 luci-mod-dashboard（Network topology 视图）。
+for p in \
+	gwrt-an7581-fixes \
+	rtp2httpd \
+	luci-app-rtp2httpd \
+	luci-i18n-rtp2httpd-zh-cn \
+	luci-mod-dashboard \
+	luci-i18n-dashboard-zh-cn ; do
+	add_pkg "$p"
+done
+
 echo "[an7581] 主题:"
 for p in \
 	luci-theme-gwrt ; do
