@@ -402,4 +402,5 @@ jobs:
         run: |
           gh release create "gwrt-${{ inputs.device }}-${{ env.VER }}" out/* \
             --title "GWRT ${{ inputs.device }} ${{ env.VER }}" \
-            --notes "自动构建: ${{ inputs.device }} @ ${{ github.sha }}"
+            --notes "自动构建: ${{ inputs.device }} @ ${{ github.sha }}" \
+          || gh release upload "gwrt-${{ inputs.device }}-${{ env.VER }}" out/* --clobber
