@@ -1,0 +1,12 @@
+#!/bin/sh /etc/rc.common
+# 开机 S15（network S20 之前）幂等固化 IPTV / rtp2httpd / 防火墙组播配置。
+# 保留配置升级时 uci-defaults 不会重跑，故用 init 每次开机 ensure。
+START=15
+
+boot() {
+	/bin/sh /usr/libexec/gwrt-ont-ensure.sh
+}
+
+start() {
+	/bin/sh /usr/libexec/gwrt-ont-ensure.sh
+}

@@ -6,6 +6,9 @@ on:
     branches: [ master ]
     paths:
       - '.github/workflows/xg040g-md.yml'
+      - '.github/workflows/gwrt-build.yml'
+      - 'gwrt-mk-an7581-config.sh'
+      - 'package/gwrt-an7581-fixes/**'
   workflow_dispatch:
 
 permissions:
@@ -16,7 +19,7 @@ jobs:
     uses: ./.github/workflows/gwrt-build.yml
     with:
       device: an758x
-      version: '261210-01'
+      version: '261222-01'
       models: 'nokia_xg-040g-md-ubi'
       images: flashable
       release: true

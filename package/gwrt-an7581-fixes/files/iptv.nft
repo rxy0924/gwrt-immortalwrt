@@ -1,0 +1,17 @@
+table bridge iptv {
+  chain iptv_forward {
+    iifname "lan2" oifname "ct-iptv-svc" accept
+    iifname "ct-iptv-svc" oifname "lan2" accept
+    iifname "ct-iptv-mc" oifname "lan2" ip daddr 224.0.0.0/4 accept
+    iifname "ct-iptv-svc" oifname "ct-iptv-mc" drop
+    iifname "ct-iptv-mc" oifname "ct-iptv-svc" drop
+    iifname "lan2" oifname "ct-iptv-mc" meta pkttype multicast accept
+    iifname "lan2" oifname "ct-iptv-mc" meta l4proto igmp accept
+    iifname "lan2" oifname "ct-iptv-mc" drop
+    counter drop
+  }
+  chain forward {
+    type filter hook forward priority filter; policy accept;
+    meta ibrname "br-iptv" jump iptv_forward
+  }
+}
