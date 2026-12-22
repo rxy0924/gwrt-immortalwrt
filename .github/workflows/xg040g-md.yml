@@ -9,6 +9,7 @@ on:
       - '.github/workflows/gwrt-build.yml'
       - 'gwrt-mk-an7581-config.sh'
       - 'package/gwrt-an7581-fixes/**'
+      - 'gwrt-overlays/**'
   workflow_dispatch:
 
 permissions:
